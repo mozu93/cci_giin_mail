@@ -80,7 +80,7 @@ def test_parse_body_accepts_label_variants():
 @pytest.mark.parametrize("label,key", [
     ("会社名", "org_name"), ("企業名", "org_name"),
     ("名前", "name"), ("役職", "title"), ("ご役職名", "title"),
-    ("代理者氏名", "proxy_name"),
+    ("代理者氏名", "proxy_name"), ("総会出欠", "status_raw"),
 ])
 def test_parse_body_other_label_variants(label, key):
     assert parse_body(f"【{label}】値A")[key] == "値A"
