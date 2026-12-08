@@ -1,10 +1,11 @@
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
-    QComboBox, QPushButton, QLabel, QTabWidget, QMessageBox,
+    QComboBox, QPushButton, QLabel, QTabWidget, QMessageBox, QInputDialog,
 )
 from app.database.connection import get_session
+from app.database.models import Meeting
 from app.services.meeting_service import (
-    get_meetings, create_meeting, delete_meeting, KIND_EVENT,
+    get_meetings, create_meeting, delete_meeting, rename_meeting, KIND_EVENT,
 )
 from app.services.position_service import get_positions
 from app.services.committee_service import get_committees
@@ -41,9 +42,12 @@ class MeetingTab(QWidget):
         if not self._readonly:
             btn_new = QPushButton("新規作成")
             btn_new.clicked.connect(self._create_meeting)
+            btn_rename = QPushButton("名称変更")
+            btn_rename.clicked.connect(self._rename_meeting)
             btn_del = QPushButton("削除")
             btn_del.clicked.connect(self._delete_meeting)
             hdr.addWidget(btn_new)
+            hdr.addWidget(btn_rename)
             hdr.addWidget(btn_del)
         layout.addLayout(hdr)
 
@@ -133,6 +137,33 @@ class MeetingTab(QWidget):
             finally:
                 session.close()
             self._load_meetings()
+
+    def _rename_meeting(self):
+        mid = self._current_meeting_id
+        if not mid:
+            return
+        session = get_session()
+        try:
+            current = session.get(Meeting, mid)
+            current_name = current.name if current else ""
+        finally:
+            session.close()
+        name, ok = QInputDialog.getText(
+            self, "名称変更", "新しい会議名:", text=current_name)
+        if not ok:
+            return
+        if not name.strip():
+            QMessageBox.warning(self, "入力エラー", "会議名を入力してください。")
+            return
+        session = get_session()
+        try:
+            rename_meeting(session, mid, name)
+        finally:
+            session.close()
+        self._load_meetings()
+        idx = self._meeting_combo.findData(mid)
+        if idx >= 0:
+            self._meeting_combo.setCurrentIndex(idx)
 
     def _delete_meeting(self):
         if not self._current_meeting_id:
