@@ -62,6 +62,18 @@ def get_meetings(session: Session) -> list[Meeting]:
     return session.query(Meeting).order_by(Meeting.date.desc(), Meeting.id.desc()).all()
 
 
+def rename_meeting(session: Session, meeting_id: int, name: str) -> Meeting:
+    name = name.strip()
+    if not name:
+        raise ValueError("会議名を入力してください。")
+    m = session.get(Meeting, meeting_id)
+    if m is None:
+        raise ValueError("会議が見つかりません。")
+    m.name = name
+    session.commit()
+    return m
+
+
 def delete_meeting(session: Session, meeting_id: int) -> None:
     m = session.get(Meeting, meeting_id)
     if m:
