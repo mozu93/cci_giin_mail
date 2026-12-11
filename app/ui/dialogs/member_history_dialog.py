@@ -4,8 +4,11 @@ from PyQt6.QtWidgets import (
     QHeaderView, QPushButton, QSplitter, QLabel
 )
 from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QMessageBox
 from sqlalchemy.orm import Session
-from app.services.member_service import get_member_history, get_member, member_to_snapshot
+from app.services.member_service import (
+    get_member_history, get_member, member_to_snapshot, update_history_reason,
+)
 from app.ui.theme import qcolor, style
 
 _FIELD_LABELS = {
@@ -47,11 +50,15 @@ class MemberHistoryDialog(QDialog):
         self._table.setHorizontalHeaderLabels(["変更日時", "変更者", "変更理由"])
         self._table.horizontalHeader().setSectionResizeMode(
             2, QHeaderView.ResizeMode.Stretch)
-        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        # 変更理由列のみダブルクリックで編集可能
+        self._table.setEditTriggers(
+            QTableWidget.EditTrigger.DoubleClicked
+            | QTableWidget.EditTrigger.EditKeyPressed)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.currentItemChanged.connect(
             lambda cur, _: self._show_comparison(self._table.currentRow())
         )
+        self._table.itemChanged.connect(self._on_reason_edited)
         splitter.addWidget(self._table)
 
         # ── 下部: 対比テーブル ──
@@ -81,20 +88,50 @@ class MemberHistoryDialog(QDialog):
         splitter.addWidget(bottom)
         layout.addWidget(splitter)
 
+        hint = QLabel("※「変更理由」はダブルクリックで修正できます")
+        style(hint, "color: ${text_muted}; font-size:11px;")
+        layout.addWidget(hint)
+
         btn_close = QPushButton("閉じる")
         btn_close.clicked.connect(self.accept)
         layout.addWidget(btn_close)
 
     def _load(self):
         self._history = get_member_history(self._session, self._member_id)
-        self._table.setRowCount(0)
-        for h in self._history:
-            row = self._table.rowCount()
-            self._table.insertRow(row)
-            ts = h.changed_at.strftime("%Y/%m/%d %H:%M") if h.changed_at else ""
-            self._table.setItem(row, 0, QTableWidgetItem(ts))
-            self._table.setItem(row, 1, QTableWidgetItem(h.changed_by or ""))
-            self._table.setItem(row, 2, QTableWidgetItem(h.change_reason or ""))
+        self._table.blockSignals(True)
+        try:
+            self._table.setRowCount(0)
+            for h in self._history:
+                row = self._table.rowCount()
+                self._table.insertRow(row)
+                ts = h.changed_at.strftime("%Y/%m/%d %H:%M") if h.changed_at else ""
+                for col, text in ((0, ts), (1, h.changed_by or "")):
+                    item = QTableWidgetItem(text)
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    self._table.setItem(row, col, item)
+                self._table.setItem(row, 2, QTableWidgetItem(h.change_reason or ""))
+        finally:
+            self._table.blockSignals(False)
+
+    def _on_reason_edited(self, item: QTableWidgetItem):
+        if item.column() != 2:
+            return
+        row = item.row()
+        if row < 0 or row >= len(self._history):
+            return
+        hist = self._history[row]
+        try:
+            update_history_reason(self._session, hist.id, item.text())
+        except ValueError as e:
+            self._session.rollback()
+            QMessageBox.warning(self, "入力エラー", str(e))
+            self._table.blockSignals(True)
+            item.setText(hist.change_reason or "")
+            self._table.blockSignals(False)
+            return
+        self._table.blockSignals(True)
+        item.setText(hist.change_reason)
+        self._table.blockSignals(False)
 
     # ── ユーティリティ ──
 

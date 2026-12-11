@@ -235,6 +235,20 @@ def get_member_history(session: Session, member_id: int) -> list[MemberHistory]:
             .all())
 
 
+def update_history_reason(session: Session, history_id: int,
+                          change_reason: str) -> MemberHistory:
+    """変更履歴の変更理由を修正する（スナップショット等は変更しない）。"""
+    reason = (change_reason or "").strip()
+    if not reason:
+        raise ValueError("変更理由を入力してください。")
+    hist = session.get(MemberHistory, history_id)
+    if hist is None:
+        raise ValueError(f"履歴ID {history_id} が見つかりません")
+    hist.change_reason = reason
+    session.commit()
+    return hist
+
+
 _HISTORY_FIELD_LABELS = {
     "member_number":     "会員番号",
     "position_name":     "会議所役職",
