@@ -152,3 +152,25 @@ def test_member_to_snapshot_includes_committee(db_session):
     snap_str = member_to_snapshot(fetched)
     snap = json.loads(snap_str)
     assert snap["committee_name"] == "広報委員会"
+
+
+def test_update_history_reason(db_session):
+    m = create_member(db_session, "A-001", "○○商事", "山田 太郎")
+    update_member(db_session, m.id, changed_by="田中", change_reason="誤記")
+    hist = get_member_history(db_session, m.id)[0]
+    snapshot = hist.snapshot
+    from app.services.member_service import update_history_reason
+    update_history_reason(db_session, hist.id, "  社名変更  ")
+    hist = get_member_history(db_session, m.id)[0]
+    assert hist.change_reason == "社名変更"
+    assert hist.snapshot == snapshot
+
+
+def test_update_history_reason_rejects_empty(db_session):
+    from app.services.member_service import update_history_reason
+    m = create_member(db_session, "A-001", "○○商事", "山田 太郎")
+    update_member(db_session, m.id, changed_by="田中", change_reason="誤記")
+    hist = get_member_history(db_session, m.id)[0]
+    with pytest.raises(ValueError):
+        update_history_reason(db_session, hist.id, "   ")
+    assert get_member_history(db_session, m.id)[0].change_reason == "誤記"
