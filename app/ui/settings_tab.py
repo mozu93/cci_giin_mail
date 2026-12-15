@@ -24,6 +24,8 @@ from app.services.position_service import (
     get_positions, create_position, update_position, delete_position
 )
 from app.database.models import Member
+from app.services.member_service import get_members
+from app.services.division_service import get_divisions, save_division, delete_division
 from app.utils.validators import is_valid_email
 from app.ui.theme import style
 
@@ -46,7 +48,7 @@ class SettingsTab(QWidget):
         inner.addTab(_GraphSettingsWidget(), "Microsoft 365")
         inner.addTab(_SignatureWidget(self._staff_id), "署名管理")
         self._position_committee_widget = _PositionCommitteeWidget()
-        inner.addTab(self._position_committee_widget, "役職・委員会管理")
+        inner.addTab(self._position_committee_widget, "役職・委員会・部会管理")
         if is_admin:
             inner.addTab(_StaffWidget(), "職員管理")
         inner.addTab(_DbSettingsWidget(), "データベース接続")
@@ -598,7 +600,7 @@ class _DataWidget(QWidget):
         grp = QGroupBox("会員データ一括削除（開発用）")
         grp_layout = QVBoxLayout(grp)
         grp_layout.addWidget(QLabel(
-            "全会員データ、会議所役職・委員会の設定、会議・出欠・受付ログ、\n"
+            "全会員データ、会議所役職・委員会・部会長の設定、会議・出欠・受付ログ、\n"
             "送信履歴を完全に削除します。\n"
             "この操作は取り消せません。開発・テスト時のみ使用してください。"
         ))
@@ -613,12 +615,12 @@ class _DataWidget(QWidget):
         from app.database.models import (
             Member, EmailAddress, MemberHistory,
             AttendanceRecord, ReceptionLog, SendLog,
-            Position, Committee, Meeting, SendJob,
+            Position, Committee, Division, Meeting, SendJob,
             ProcessedAttendanceMail,
         )
         ret = QMessageBox.warning(
             self, "一括削除（開発用）",
-            "全会員データ、会議所役職・委員会の設定、会議・出欠・受付ログ、\n"
+            "全会員データ、会議所役職・委員会・部会長の設定、会議・出欠・受付ログ、\n"
             "送信履歴を完全に削除します。\n"
             "この操作は取り消せません。\n\n本当に実行しますか？",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -641,6 +643,7 @@ class _DataWidget(QWidget):
             session.query(SendLog).delete()
             session.query(MemberHistory).delete()
             session.query(EmailAddress).delete()
+            session.query(Division).delete()
             session.query(Member).delete()
             session.query(ProcessedAttendanceMail).delete()
             session.query(Meeting).delete()
@@ -650,7 +653,7 @@ class _DataWidget(QWidget):
             session.commit()
             QMessageBox.information(
                 self, "完了",
-                "全会員データ、会議所役職・委員会の設定、会議・出欠・受付ログ、\n"
+                "全会員データ、会議所役職・委員会・部会長の設定、会議・出欠・受付ログ、\n"
                 "送信履歴を削除しました。")
         except Exception as e:
             session.rollback()
@@ -687,7 +690,17 @@ class _PositionCommitteeWidget(QWidget):
         committee_layout.addWidget(self._committee_widget)
         layout.addWidget(pos_grp)
         layout.addWidget(committee_grp)
-        outer.addLayout(layout)
+        management_tabs = QTabWidget()
+        position_committee_page = QWidget()
+        position_committee_page.setLayout(layout)
+        management_tabs.addTab(position_committee_page, "役職・委員会")
+
+        division_grp = QGroupBox("部会・部会長")
+        division_layout = QVBoxLayout(division_grp)
+        self._division_widget = _DivisionWidget()
+        division_layout.addWidget(self._division_widget)
+        management_tabs.addTab(division_grp, "部会・部会長")
+        outer.addWidget(management_tabs)
 
         # 初期表示のsetCheckedで保存処理が走らないよう、シグナルを止めて反映する
         from app.utils.app_config import is_bulk_edit_mode
@@ -702,6 +715,118 @@ class _PositionCommitteeWidget(QWidget):
     def refresh(self):
         self._position_widget._load()
         self._committee_widget._load()
+        self._division_widget._load()
+
+
+class _DivisionWidget(QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(
+            "10部会の名称と部会長を登録してください。部会長は会議所役職・委員会役職と兼任できます。"))
+        self._table = QTableWidget(0, 3)
+        self._table.setHorizontalHeaderLabels(["部会名", "部会長", "事業所名"])
+        self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self._table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self._table.itemSelectionChanged.connect(self._on_select)
+        layout.addWidget(self._table)
+        row = QHBoxLayout()
+        self._name = QLineEdit()
+        self._name.setPlaceholderText("部会名")
+        self._chair = QComboBox()
+        self._chair.setMaxVisibleItems(15)
+        self._chair.wheelEvent = lambda event: event.ignore()
+        row.addWidget(QLabel("部会名"))
+        row.addWidget(self._name)
+        row.addWidget(QLabel("部会長"))
+        row.addWidget(self._chair, 2)
+        for label, callback in (("追加", self._add), ("更新", self._update),
+                                ("削除", self._delete)):
+            button = QPushButton(label)
+            button.clicked.connect(callback)
+            row.addWidget(button)
+        layout.addLayout(row)
+        self._load()
+
+    def _selected_id(self):
+        row = self._table.currentRow()
+        item = self._table.item(row, 0) if row >= 0 else None
+        return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def _load(self):
+        selected_id = self._selected_id()
+        session = get_session()
+        try:
+            self._divisions = get_divisions(session)
+            members = get_members(session)
+        finally:
+            session.close()
+        self._chair.clear()
+        self._chair.addItem("（未設定）", None)
+        for member in members:
+            self._chair.addItem(
+                f"{member.name} ／ {member.organization_name}（{member.member_number}）", member.id)
+        self._table.setRowCount(0)
+        for division in self._divisions:
+            row = self._table.rowCount()
+            self._table.insertRow(row)
+            chair = division.chair
+            for col, value in enumerate((division.name,
+                    (chair.name + ("（退任）" if not chair.is_active else "")) if chair else "（未設定）",
+                    chair.organization_name if chair else "")):
+                self._table.setItem(row, col, QTableWidgetItem(value))
+            self._table.item(row, 0).setData(Qt.ItemDataRole.UserRole, division.id)
+        if selected_id is not None:
+            for row, division in enumerate(self._divisions):
+                if division.id == selected_id:
+                    self._table.selectRow(row)
+                    break
+
+    def _on_select(self):
+        row = self._table.currentRow()
+        if row < 0 or row >= len(self._divisions):
+            return
+        division = self._divisions[row]
+        self._name.setText(division.name)
+        self._chair.setCurrentIndex(max(0, self._chair.findData(division.chair_member_id)))
+
+    def _save(self, division_id=None):
+        session = get_session()
+        try:
+            save_division(session, self._name.text(), self._chair.currentData(), division_id)
+        except ValueError as error:
+            QMessageBox.warning(self, "入力エラー", str(error))
+            return
+        finally:
+            session.close()
+        self._load()
+
+    def _add(self):
+        self._save()
+
+    def _update(self):
+        division_id = self._selected_id()
+        if division_id is not None:
+            self._save(division_id)
+
+    def _delete(self):
+        division_id = self._selected_id()
+        if division_id is None:
+            return
+        if QMessageBox.question(self, "削除確認", "この部会と部会長の設定を削除しますか？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        session = get_session()
+        try:
+            delete_division(session, division_id)
+        finally:
+            session.close()
+        self._load()
+        self._name.clear()
+        self._chair.setCurrentIndex(0)
 
 
 class _PositionWidget(QWidget):

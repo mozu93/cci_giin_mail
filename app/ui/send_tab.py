@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QCheckBox, QLineEdit, QTextEdit,
     QProgressBar, QFileDialog, QMessageBox, QInputDialog,
     QRadioButton, QButtonGroup,
-    QSplitter,
+    QSplitter, QGridLayout,
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from app.database.connection import get_session
@@ -18,6 +18,7 @@ from app.services.template_service import (
 from app.services.signature_service import get_signatures, get_default_signature
 from app.services.position_service import get_positions
 from app.services.committee_service import get_committees
+from app.services.division_service import get_divisions
 from app.services.staff_service import get_staff_by_name
 from app.services.email_service import (
     compile_send_targets, send_mail, send_test_mail, get_access_token,
@@ -329,17 +330,20 @@ class SendTab(QWidget):
         self._rb_by_list = QRadioButton("名簿から選択")
         self._rb_by_pos = QRadioButton("役職で選ぶ")
         self._rb_by_committee = QRadioButton("委員会で選ぶ")
+        self._rb_by_division = QRadioButton("部会長で選ぶ")
         self._rb_by_attend = QRadioButton("会議の出欠で選ぶ")
         self._rb_by_numbers = QRadioButton("会員番号一覧から選ぶ")
         bg = QButtonGroup(self)
         bg.addButton(self._rb_by_list)
         bg.addButton(self._rb_by_pos)
         bg.addButton(self._rb_by_committee)
+        bg.addButton(self._rb_by_division)
         bg.addButton(self._rb_by_attend)
         bg.addButton(self._rb_by_numbers)
         self._rb_by_list.toggled.connect(self._on_mode_change)
         self._rb_by_pos.toggled.connect(self._on_mode_change)
         self._rb_by_committee.toggled.connect(self._on_mode_change)
+        self._rb_by_division.toggled.connect(self._on_mode_change)
         self._rb_by_attend.toggled.connect(self._on_mode_change)
         self._rb_by_numbers.toggled.connect(self._on_mode_change)
         mode_row.addWidget(self._rb_by_list)
@@ -349,6 +353,21 @@ class SendTab(QWidget):
         mode_row.addWidget(self._rb_by_numbers)
         mode_row.addStretch()
         layout.addLayout(mode_row)
+        layout.addWidget(self._rb_by_division)
+
+        self._division_panel = QWidget()
+        dp = QVBoxLayout(self._division_panel)
+        dp.setContentsMargins(0, 0, 0, 0)
+        self._all_division_chairs = QCheckBox("全部会長を選択")
+        self._all_division_chairs.toggled.connect(self._on_division_select)
+        dp.addWidget(self._all_division_chairs)
+        self._division_grid = QGridLayout()
+        self._division_checks = {}
+        self._divisions = []
+        dp.addLayout(self._division_grid)
+        dp.addWidget(QLabel("設定の「役職・委員会・部会管理」で部会名と部会長を登録できます。"))
+        self._division_panel.setVisible(False)
+        layout.addWidget(self._division_panel)
 
         self._pos_panel = QWidget()
         pp = QVBoxLayout(self._pos_panel)
@@ -728,6 +747,11 @@ class SendTab(QWidget):
                 self._on_pos_select()
             elif self._rb_by_committee.isChecked():
                 self._on_committee_select()
+            elif self._rb_by_division.isChecked():
+                self._load_divisions()
+                self._on_division_select()
+                selected_recipient_ids &= {
+                    m.id for m in self._recipient.get_selected_members()}
             elif self._rb_by_attend.isChecked():
                 self._on_attend_filter()
             elif (self._rb_by_numbers.isChecked()
@@ -782,6 +806,9 @@ class SendTab(QWidget):
             cb.setChecked(False)
         for cb in self._committee_role_checks.values():
             cb.setChecked(False)
+        self._all_division_chairs.setChecked(False)
+        for cb in self._division_checks.values():
+            cb.setChecked(False)
         for cb in self._status_checks.values():
             cb.setChecked(False)
         self._recipient.clear_checks()
@@ -814,6 +841,7 @@ class SendTab(QWidget):
     def _on_mode_change(self):
         is_pos = self._rb_by_pos.isChecked()
         is_committee = self._rb_by_committee.isChecked()
+        is_division = self._rb_by_division.isChecked()
         is_attend = self._rb_by_attend.isChecked()
         is_numbers = self._rb_by_numbers.isChecked()
         self._numbers_panel.setVisible(is_numbers)
@@ -822,6 +850,9 @@ class SendTab(QWidget):
             self._numbers_status.setText("")
         self._pos_panel.setVisible(is_pos)
         self._committee_panel.setVisible(is_committee)
+        self._division_panel.setVisible(is_division)
+        if is_division:
+            self._load_divisions()
         self._attend_panel.setVisible(is_attend)
         if is_attend:
             self._load_meeting_combo()
@@ -831,6 +862,8 @@ class SendTab(QWidget):
             self._on_pos_select()
         elif is_committee:
             self._on_committee_select()
+        elif is_division:
+            self._on_division_select()
         elif is_attend:
             self._on_attend_filter()
         else:
@@ -905,6 +938,42 @@ class SendTab(QWidget):
             self._recipient.restrict_to_member_ids(None)
             return
         member_ids = {m.id for m in self._members if m.position_id in selected_pos_ids}
+        self._recipient.set_checks_by_member_ids(member_ids)
+        self._recipient.restrict_to_member_ids(member_ids)
+
+    def _load_divisions(self):
+        selected_ids = {did for did, cb in self._division_checks.items() if cb.isChecked()}
+        session = get_session()
+        try:
+            self._divisions = get_divisions(session)
+        finally:
+            session.close()
+        while self._division_grid.count():
+            item = self._division_grid.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self._division_checks.clear()
+        for index, division in enumerate(self._divisions):
+            chair = division.chair
+            label = chair.name if chair and chair.is_active else "部会長未設定・退任"
+            cb = QCheckBox(f"{division.name}（{label}）")
+            cb.setChecked(division.id in selected_ids)
+            cb.toggled.connect(self._on_division_select)
+            self._division_checks[division.id] = cb
+            self._division_grid.addWidget(cb, index // 2, index % 2)
+
+    def _on_division_select(self):
+        if not self._rb_by_division.isChecked():
+            return
+        all_chairs = self._all_division_chairs.isChecked()
+        for cb in self._division_checks.values():
+            cb.setEnabled(not all_chairs)
+        active_ids = {m.id for m in self._members}
+        member_ids = {
+            d.chair_member_id for d in self._divisions
+            if (all_chairs or self._division_checks[d.id].isChecked())
+            and d.chair_member_id in active_ids
+        }
         self._recipient.set_checks_by_member_ids(member_ids)
         self._recipient.restrict_to_member_ids(member_ids)
 

@@ -6,6 +6,7 @@ from app.database.models import (
     ReceptionLog, AttendanceRecord, Meeting, SendJob, SendLog, ProcessedAttendanceMail)
 from app.services.committee_service import get_committees, create_committee
 from app.services.position_service import get_positions, create_position
+from app.services.division_service import get_divisions, save_division
 from app.services.member_service import create_member, get_members
 from app.services.meeting_service import create_meeting, upsert_attendance
 from app.services.reception_log_service import create_log
@@ -34,9 +35,10 @@ def test_bulk_delete_also_clears_positions_and_committees(
 
     committee = create_committee(db_session, "総務委員会", 1)
     position = create_position(db_session, "議員", 1)
-    create_member(
+    member = create_member(
         db_session, "A-001", "○○商事", "山田太郎",
         committee_id=committee.id, position_id=position.id)
+    save_division(db_session, "商業部会", member.id)
 
     from app.ui.settings_tab import _DataWidget
     w = _DataWidget()
@@ -46,6 +48,7 @@ def test_bulk_delete_also_clears_positions_and_committees(
     assert get_members(db_session, active_only=False) == []
     assert get_committees(db_session) == []
     assert get_positions(db_session) == []
+    assert get_divisions(db_session) == []
 
 
 def test_bulk_delete_also_clears_meetings_attendance_and_send_history(

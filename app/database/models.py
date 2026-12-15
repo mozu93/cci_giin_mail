@@ -34,6 +34,16 @@ class Committee(Base):
     members = relationship("Member", back_populates="committee")
 
 
+class Division(Base):
+    __tablename__ = "divisions"
+    id = Column(Integer, primary_key=True)
+    name = Column(String, nullable=False, unique=True)
+    sort_order = Column(Integer, nullable=False, default=0)
+    chair_member_id = Column(
+        Integer, ForeignKey("members.id", ondelete="SET NULL"), nullable=True)
+    chair = relationship("Member")
+
+
 class Member(Base):
     __tablename__ = "members"
     id = Column(Integer, primary_key=True)

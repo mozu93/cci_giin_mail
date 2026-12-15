@@ -23,6 +23,8 @@ def _patch_common(monkeypatch, staff_lookup=None):
     monkeypatch.setattr("app.ui.settings_tab.get_all_staff", lambda s: [])
     monkeypatch.setattr("app.ui.settings_tab.get_committees", lambda s: [])
     monkeypatch.setattr("app.ui.settings_tab.get_positions", lambda s: [])
+    monkeypatch.setattr("app.ui.settings_tab.get_divisions", lambda s: [])
+    monkeypatch.setattr("app.ui.settings_tab.get_members", lambda s: [])
 
 
 def test_data_tab_hidden_by_default(qtbot, monkeypatch):
