@@ -74,7 +74,7 @@ class Member(Base):
     )
     history = relationship(
         "MemberHistory", back_populates="member",
-        order_by="MemberHistory.changed_at.desc()",
+        order_by="(MemberHistory.changed_at.desc(), MemberHistory.id.desc())",
         cascade="all, delete-orphan"
     )
 

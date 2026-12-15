@@ -231,7 +231,7 @@ def delete_member(session: Session, member_id: int,
 def get_member_history(session: Session, member_id: int) -> list[MemberHistory]:
     return (session.query(MemberHistory)
             .filter_by(member_id=member_id)
-            .order_by(MemberHistory.changed_at.desc())
+            .order_by(MemberHistory.changed_at.desc(), MemberHistory.id.desc())
             .all())
 
 
@@ -304,7 +304,7 @@ def get_recent_changes(session: Session, limit: int = 30) -> list[dict]:
     変更された項目ごとの変更前後の値のリストを含む。"""
     all_history = (
         session.query(MemberHistory)
-        .order_by(MemberHistory.changed_at.desc())
+        .order_by(MemberHistory.changed_at.desc(), MemberHistory.id.desc())
         .all()
     )
     by_member: dict[int, list[MemberHistory]] = {}
@@ -341,16 +341,18 @@ def get_recent_changes(session: Session, limit: int = 30) -> list[dict]:
                 continue
             org_name = (snap_after.get("organization_name")
                        or snap_before.get("organization_name") or "")
-            events.append({
+            events.append((h.id, {
                 "changed_at": h.changed_at,
                 "changed_by": h.changed_by or "",
                 "member_id": member_id,
                 "org_name": org_name,
                 "changes": changes,
-            })
+            }))
 
-    events.sort(key=lambda e: e["changed_at"] or datetime.min, reverse=True)
-    return events[:limit]
+    # 同時刻の履歴も、後から登録された履歴を先に表示する。
+    events.sort(key=lambda item: (item[1]["changed_at"] or datetime.min, item[0]),
+                reverse=True)
+    return [event for _, event in events[:limit]]
 
 
 def get_import_batches(session: Session) -> list:

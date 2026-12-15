@@ -3,6 +3,8 @@ from app.services.member_service import (
     create_member, update_member, get_recent_changes, get_member_history,
 )
 from app.utils.app_config import is_bulk_edit_mode, set_bulk_edit_mode
+from datetime import datetime
+from app.database.models import MemberHistory
 
 
 def test_get_recent_changes_returns_field_level_diffs_newest_first(db_session):
@@ -36,6 +38,29 @@ def test_get_recent_changes_skips_saves_without_actual_diff(db_session):
 
     events = get_recent_changes(db_session, limit=30)
     assert events == []
+
+
+def test_equal_timestamps_keep_registration_order_and_correct_diffs(db_session):
+    m1 = create_member(db_session, "1", "A事業所", "山田太郎")
+    m2 = create_member(db_session, "2", "B事業所", "田中花子")
+    update_member(db_session, m1.id, "担当者A", "氏名変更", name="山田次郎")
+    update_member(db_session, m2.id, "担当者B", "役職変更", title="取締役")
+    update_member(db_session, m1.id, "担当者C", "氏名再変更", name="山田三郎")
+    db_session.query(MemberHistory).update({"changed_at": datetime(2026, 12, 15)})
+    db_session.commit()
+
+    events = get_recent_changes(db_session)
+    assert [e["changed_by"] for e in events] == ["担当者C", "担当者B", "担当者A"]
+    assert events[0]["changes"] == [
+        {"field": "氏名", "old": "山田次郎", "new": "山田三郎"}]
+    assert events[2]["changes"] == [
+        {"field": "氏名", "old": "山田太郎", "new": "山田次郎"}]
+    assert [h.changed_by for h in get_member_history(db_session, m1.id)] == [
+        "担当者C", "担当者A"]
+    db_session.expire(m1, ["history"])
+    assert [h.changed_by for h in m1.history] == ["担当者C", "担当者A"]
+    assert [e["changed_by"] for e in get_recent_changes(db_session, limit=2)] == [
+        "担当者C", "担当者B"]
 
 
 def test_get_recent_changes_respects_limit(db_session):
@@ -110,6 +135,10 @@ def test_bulk_edit_changes_are_not_merged_into_earlier_event(db_session):
                      name="山田太郎", member_number="1")
     finally:
         set_bulk_edit_mode(False)
+
+    # 時計の精度に依存せず、同時刻の履歴でも差分が正しく帰属することを確認する。
+    db_session.query(MemberHistory).update({"changed_at": datetime(2026, 12, 15)})
+    db_session.commit()
 
     events = get_recent_changes(db_session, limit=30)
     assert len(events) == 1
