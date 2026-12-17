@@ -908,19 +908,14 @@ class SendTab(QWidget):
             f"{os.path.basename(path)} から {len(member_ids)}件を選択中")
 
     def _load_meeting_combo(self):
-        from app.services.meeting_service import get_meetings
+        from app.services.meeting_service import get_meetings, meeting_target_label
         session = get_session()
         try:
             self._meeting_combo.blockSignals(True)
             self._meeting_combo.clear()
             self._meeting_combo.addItem("（会議を選択）", None)
             for m in get_meetings(session):
-                if m.target_position_ids:
-                    scope = "役職指定"
-                elif m.target_committee_ids:
-                    scope = "委員会指定"
-                else:
-                    scope = "全員"
+                scope = meeting_target_label(m)
                 self._meeting_combo.addItem(
                     f"{m.date.strftime('%Y/%m/%d')}　{m.name}　（{scope}）", m.id)
             self._meeting_combo.blockSignals(False)

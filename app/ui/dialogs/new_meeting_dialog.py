@@ -2,13 +2,14 @@ from datetime import date
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
     QLineEdit, QDateEdit, QPushButton, QGroupBox,
-    QRadioButton, QButtonGroup, QCheckBox, QMessageBox, QWidget
+    QRadioButton, QButtonGroup, QCheckBox, QMessageBox, QWidget, QLabel, QGridLayout
 )
 from PyQt6.QtCore import QDate
 
 
 class NewMeetingDialog(QDialog):
-    def __init__(self, positions: list, committees: list | None = None, parent=None):
+    def __init__(self, positions: list, committees: list | None = None, parent=None,
+                 divisions: list | None = None):
         super().__init__(parent)
         self.setWindowTitle("会議作成")
         self.setMinimumWidth(340)
@@ -39,14 +40,17 @@ class NewMeetingDialog(QDialog):
         self._rb_all = QRadioButton("全員（総会など）")
         self._rb_pos = QRadioButton("役職指定（常議員会など）")
         self._rb_committee = QRadioButton("委員会指定")
+        self._rb_division = QRadioButton("部会長指定")
         self._rb_all.setChecked(True)
         btn_grp = QButtonGroup(self)
         btn_grp.addButton(self._rb_all)
         btn_grp.addButton(self._rb_pos)
         btn_grp.addButton(self._rb_committee)
+        btn_grp.addButton(self._rb_division)
         target_layout.addWidget(self._rb_all)
         target_layout.addWidget(self._rb_pos)
         target_layout.addWidget(self._rb_committee)
+        target_layout.addWidget(self._rb_division)
 
         self._pos_widget = QWidget()
         pos_layout = QVBoxLayout(self._pos_widget)
@@ -69,10 +73,36 @@ class NewMeetingDialog(QDialog):
             self._committee_checks[c.id] = cb
         self._committee_widget.setVisible(False)
         target_layout.addWidget(self._committee_widget)
+        self._include_division_chairs = QCheckBox("選択した役職・委員会に部会長も追加する")
+        self._include_division_chairs.setEnabled(False)
+        target_layout.addWidget(self._include_division_chairs)
+
+        self._division_widget = QWidget()
+        division_layout = QVBoxLayout(self._division_widget)
+        division_layout.setContentsMargins(20, 0, 0, 0)
+        self._all_division_chairs = QCheckBox("全部会長を対象にする")
+        self._all_division_chairs.setChecked(True)
+        division_layout.addWidget(self._all_division_chairs)
+        grid = QGridLayout()
+        self._division_checks: dict[int, QCheckBox] = {}
+        for index, division in enumerate(divisions or []):
+            cb = QCheckBox(division.name)
+            grid.addWidget(cb, index // 2, index % 2)
+            self._division_checks[division.id] = cb
+        division_layout.addLayout(grid)
+        if not divisions:
+            division_layout.addWidget(QLabel("設定の「部会・部会長」で部会を登録してください。"))
+        self._division_widget.setVisible(False)
+        target_layout.addWidget(self._division_widget)
         layout.addWidget(target_grp)
 
         self._rb_pos.toggled.connect(self._pos_widget.setVisible)
         self._rb_committee.toggled.connect(self._committee_widget.setVisible)
+        for radio in (self._rb_all, self._rb_pos, self._rb_committee, self._rb_division):
+            radio.toggled.connect(self._update_division_controls)
+        self._include_division_chairs.toggled.connect(self._update_division_controls)
+        self._all_division_chairs.toggled.connect(self._update_division_controls)
+        self._update_division_controls()
 
         btn_row = QHBoxLayout()
         btn_cancel = QPushButton("キャンセル")
@@ -83,6 +113,22 @@ class NewMeetingDialog(QDialog):
         btn_row.addWidget(btn_cancel)
         btn_row.addWidget(btn_ok)
         layout.addLayout(btn_row)
+
+    def _update_division_controls(self):
+        can_add = self._rb_pos.isChecked() or self._rb_committee.isChecked()
+        self._include_division_chairs.setEnabled(can_add)
+        self._division_widget.setVisible(
+            self._rb_division.isChecked() or (can_add and self._include_division_chairs.isChecked()))
+        for cb in self._division_checks.values():
+            cb.setEnabled(not self._all_division_chairs.isChecked())
+
+    def get_target_division_ids(self) -> list[int] | None:
+        if not (self._rb_division.isChecked() or (
+                (self._rb_pos.isChecked() or self._rb_committee.isChecked())
+                and self._include_division_chairs.isChecked())):
+            return None
+        return [did for did, cb in self._division_checks.items()
+                if self._all_division_chairs.isChecked() or cb.isChecked()]
 
     def _ok(self):
         if not self._name.text().strip():
@@ -95,6 +141,9 @@ class NewMeetingDialog(QDialog):
         if self._rb_committee.isChecked() and not any(
                 cb.isChecked() for cb in self._committee_checks.values()):
             QMessageBox.warning(self, "エラー", "委員会を1つ以上選択してください。")
+            return
+        if self.get_target_division_ids() == []:
+            QMessageBox.warning(self, "エラー", "部会を1つ以上選択してください。")
             return
         self.accept()
 

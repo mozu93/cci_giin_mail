@@ -46,6 +46,7 @@ def test_committee_and_recent_columns_are_migrated_on_both_backends():
     """今回追加した列が両方のバックエンドで移行されること。"""
     expected = {
         ("meetings", "target_committee_ids"),
+        ("meetings", "target_division_ids"),
         ("members", "committee_role"),
         ("member_history", "exclude_from_recent"),
     }

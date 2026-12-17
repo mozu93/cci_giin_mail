@@ -6,9 +6,11 @@ from app.database.connection import get_session
 from app.database.models import Meeting
 from app.services.meeting_service import (
     get_meetings, create_meeting, delete_meeting, rename_meeting, KIND_EVENT,
+    meeting_target_label,
 )
 from app.services.position_service import get_positions
 from app.services.committee_service import get_committees
+from app.services.division_service import get_divisions
 from app.ui.dialogs.new_meeting_dialog import NewMeetingDialog
 from app.ui.meeting_widgets.preentry_widget import PreentryWidget
 from app.ui.meeting_widgets.reception_widget import ReceptionWidget
@@ -73,12 +75,7 @@ class MeetingTab(QWidget):
         self._meeting_combo.clear()
         self._meeting_combo.addItem("（会議を選択してください）", None)
         for m in meetings:
-            if m.target_position_ids:
-                scope = "役職指定"
-            elif m.target_committee_ids:
-                scope = "委員会指定"
-            else:
-                scope = "全員"
+            scope = meeting_target_label(m)
             if m.kind == KIND_EVENT:
                 scope = f"イベント／{scope}"
             self._meeting_combo.addItem(
@@ -124,16 +121,18 @@ class MeetingTab(QWidget):
         try:
             positions = get_positions(session)
             committees = get_committees(session)
+            divisions = get_divisions(session)
         finally:
             session.close()
-        dlg = NewMeetingDialog(positions, committees, parent=self)
+        dlg = NewMeetingDialog(positions, committees, parent=self, divisions=divisions)
         if dlg.exec():
             name, meeting_date, target_position_ids, target_committee_ids = dlg.get_values()
             session = get_session()
             try:
                 create_meeting(session, name, meeting_date,
                                target_position_ids, target_committee_ids,
-                               kind=dlg.get_kind())
+                               kind=dlg.get_kind(),
+                               target_division_ids=dlg.get_target_division_ids())
             finally:
                 session.close()
             self._load_meetings()

@@ -90,4 +90,7 @@ def test_migrate_sqlite_adds_kind_column(tmp_path):
         cols = [r[1] for r in c.execute(text("PRAGMA table_info(meetings)"))]
         kind = c.execute(text("SELECT kind FROM meetings")).scalar()
     assert cols.count("kind") == 1
+    assert cols.count("target_division_ids") == 1
+    with engine.connect() as c:
+        assert c.execute(text("SELECT target_division_ids FROM meetings")).scalar() is None
     assert kind == "会議"

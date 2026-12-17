@@ -3,7 +3,7 @@ from datetime import datetime
 from app.database.connection import get_session
 from app.services.meeting_service import (
     get_meetings, get_attendance_data,
-    get_reception_summary, get_summary,
+    get_reception_summary, get_summary, meeting_target_label,
 )
 
 _CSS = """
@@ -106,12 +106,7 @@ def _badge_row(summary: dict) -> str:
 
 def _meeting_html(meeting, attendance: list[dict],
                   pre_summary: dict, rec_summary: dict) -> str:
-    if meeting.target_position_ids:
-        scope = "役職指定"
-    elif meeting.target_committee_ids:
-        scope = "委員会指定"
-    else:
-        scope = "全員"
+    scope = meeting_target_label(meeting)
     date_str = meeting.date.strftime("%Y/%m/%d")
     anchor = f"meeting-{meeting.id}"
 

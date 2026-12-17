@@ -3,7 +3,7 @@ import json
 import re
 from datetime import date
 from sqlalchemy.orm import Session
-from app.database.models import Meeting, AttendanceRecord, Member
+from app.database.models import Meeting, AttendanceRecord, Member, Division
 from app.services.member_service import (
     get_members, sort_members_by_committee_role, committee_role_display,
 )
@@ -28,33 +28,56 @@ def build_attendance_export_filename(
 def create_meeting(session: Session, name: str, meeting_date: date,
                    target_position_ids: list[int] | None = None,
                    target_committee_ids: list[int] | None = None,
-                   kind: str = KIND_MEETING) -> Meeting:
+                   kind: str = KIND_MEETING,
+                   target_division_ids: list[int] | None = None) -> Meeting:
     if kind not in (KIND_MEETING, KIND_EVENT):
         raise ValueError("種別は「会議」または「イベント」を指定してください。")
     pos_json = json.dumps(target_position_ids) if target_position_ids else None
     committee_json = json.dumps(target_committee_ids) if target_committee_ids else None
+    division_json = json.dumps(target_division_ids) if target_division_ids is not None else None
     m = Meeting(name=name, date=meeting_date, target_position_ids=pos_json,
-               target_committee_ids=committee_json, kind=kind)
+               target_committee_ids=committee_json, kind=kind,
+               target_division_ids=division_json)
     session.add(m)
     session.commit()
     return m
 
 
-def _filter_members_by_meeting_target(meeting: Meeting, members: list[Member]) -> list[Member]:
-    """会議の対象者設定（役職指定・委員会指定）に従って会員を絞り込む。
-    どちらも指定されている場合は、いずれかに該当する会員を対象とする（OR条件）。"""
+def meeting_target_label(meeting: Meeting) -> str:
+    scopes = []
+    if meeting.target_position_ids:
+        scopes.append("役職指定")
+    if meeting.target_committee_ids:
+        scopes.append("委員会指定")
+    if getattr(meeting, "target_division_ids", None) is not None:
+        scopes.append("部会長指定")
+    return "・".join(scopes) or "全員"
+
+
+def _filter_members_by_meeting_target(session: Session, meeting: Meeting,
+                                      members: list[Member]) -> list[Member]:
+    """役職・委員会・部会長のいずれかに該当する会員を対象とする（OR条件）。"""
     target_position_ids = (
         set(json.loads(meeting.target_position_ids))
         if meeting.target_position_ids else None)
     target_committee_ids = (
         set(json.loads(meeting.target_committee_ids))
         if meeting.target_committee_ids else None)
-    if target_position_ids is None and target_committee_ids is None:
+    target_division_ids = (
+        json.loads(meeting.target_division_ids)
+        if meeting.target_division_ids is not None else None)
+    if (target_position_ids is None and target_committee_ids is None
+            and target_division_ids is None):
         return members
+    chair_ids = set()
+    if target_division_ids:
+        chair_ids = {chair_id for (chair_id,) in session.query(Division.chair_member_id)
+                     .filter(Division.id.in_(target_division_ids)).all()}
     return [
         m for m in members
         if (target_position_ids is not None and m.position_id in target_position_ids)
         or (target_committee_ids is not None and m.committee_id in target_committee_ids)
+        or m.id in chair_ids
     ]
 
 
@@ -143,7 +166,7 @@ def get_attendance_data(session: Session, meeting_id: int) -> list[dict]:
     meeting = session.get(Meeting, meeting_id)
     members = get_members(session, active_only=True)
     if meeting:
-        members = _filter_members_by_meeting_target(meeting, members)
+        members = _filter_members_by_meeting_target(session, meeting, members)
     records = {
         r.member_id: r
         for r in session.query(AttendanceRecord)
@@ -358,7 +381,7 @@ def get_member_ids_by_status(session: Session, meeting_id: int,
     if not meeting:
         return set()
     members = get_members(session, active_only=True)
-    members = _filter_members_by_meeting_target(meeting, members)
+    members = _filter_members_by_meeting_target(session, meeting, members)
     if is_meeting_past(meeting):
         members = [m for m in members if m.created_at.date() <= meeting.date]
     records = {
