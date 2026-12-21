@@ -111,6 +111,10 @@ class MemberTab(QWidget):
         btn_recent = QPushButton("最近の更新")
         btn_recent.clicked.connect(self._show_recent_changes)
 
+        btn_compare = QPushButton("TOASデータと照合")
+        btn_compare.setToolTip("TOASのCSVと事業所名・役職名・氏名・会議所役職を比較")
+        btn_compare.clicked.connect(self._compare_member_list)
+
         row2.addWidget(btn_add)
         row2.addWidget(self._btn_edit)
         row2.addWidget(self._btn_history)
@@ -118,6 +122,7 @@ class MemberTab(QWidget):
         row2.addWidget(btn_file)
         row2.addWidget(btn_order)
         row2.addWidget(btn_recent)
+        row2.addWidget(btn_compare)
         row2.addStretch()
         layout.addLayout(row2)
 
@@ -454,6 +459,12 @@ class MemberTab(QWidget):
         dlg = MemberHistoryDialog(session, member_id, parent=self)
         dlg.exec()
         session.close()
+
+    def _compare_member_list(self):
+        from app.ui.dialogs.member_comparison_dialog import MemberComparisonDialog
+        dialog = MemberComparisonDialog(parent=self, staff_name=self._staff_name)
+        dialog.data_changed.connect(self._load)
+        dialog.exec()
 
     def _show_recent_changes(self):
         from app.ui.dialogs.recent_changes_dialog import RecentChangesDialog

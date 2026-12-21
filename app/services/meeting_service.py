@@ -354,6 +354,7 @@ def export_reception_xlsx(session: Session, meeting_id: int, filepath: str) -> N
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.print_title_rows = f"{header_row}:{header_row}"
     ws.print_area = f"A1:{get_column_letter(max(last_col, summary_col_count))}{last_row}"
+    _add_attendance_data_sheet(wb, data, is_committee)
     wb.save(filepath)
 
 
@@ -417,24 +418,66 @@ def get_member_ids_by_status(session: Session, meeting_id: int,
     return result_ids
 
 
+def _attendance_export_columns(is_committee: bool) -> list[tuple[str, str]]:
+    columns = [
+        ("member_number", "会員番号"), ("org_name", "事業所名"),
+        ("position", "会議所役職"), ("name", "氏名"),
+        ("status", "ステータス"), ("proxy_title", "代理役職名"),
+        ("proxy_name", "代理氏名"), ("org_kana", "事業所名フリガナ"),
+        ("title", "役職名"),
+    ]
+    if is_committee:
+        columns.insert(3, ("committee_role", "委員会役職"))
+    return columns
+
+
+def _add_attendance_data_sheet(workbook, data: list[dict], is_committee: bool) -> None:
+    """印刷用の一覧と合わせて、各情報を個別の列にした加工用シートを付ける。"""
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    columns = [(key, "事前出欠" if key == "status" else label)
+               for key, label in _attendance_export_columns(is_committee)]
+    columns.append(("actual_status", "当日受付"))
+    sheet = workbook.create_sheet("データ一覧")
+    sheet.append([label for _, label in columns])
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1E40AF")
+        cell.alignment = Alignment(vertical="center")
+    for row_number, item in enumerate(data, 2):
+        for column, (key, _) in enumerate(columns, 1):
+            cell = sheet.cell(row_number, column, item.get(key) or "")
+            # 会員番号の先頭ゼロや、氏名・事業所名などを文字列として保持する。
+            cell.data_type = "s"
+            cell.alignment = Alignment(vertical="center")
+    widths = {"org_name": 34, "org_kana": 34, "title": 24, "proxy_title": 24,
+              "name": 18, "proxy_name": 18, "committee_role": 18}
+    for column, (key, _) in enumerate(columns, 1):
+        sheet.column_dimensions[get_column_letter(column)].width = widths.get(key, 16)
+    last_cell = f"{get_column_letter(len(columns))}{len(data) + 1}"
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = f"A1:{last_cell}"
+    sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+    sheet.page_setup.orientation = sheet.ORIENTATION_LANDSCAPE
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.print_title_rows = "1:1"
+    sheet.print_area = f"A1:{last_cell}"
+
+
 def export_csv(session: Session, meeting_id: int, filepath: str) -> None:
     meeting = session.get(Meeting, meeting_id)
     is_committee = is_committee_meeting(session, meeting_id)
     data = get_attendance_data(session, meeting_id)
-    header = ["会員番号", "事業所名", "会議所役職", "氏名",
-             "ステータス", "代理役職名", "代理氏名"]
-    if is_committee:
-        header.insert(3, "委員会役職")
+    columns = _attendance_export_columns(is_committee)
     with open(filepath, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
         writer.writerow(["会議名", meeting.name if meeting else ""])
-        writer.writerow(header)
+        writer.writerow([label for _, label in columns])
         for d in data:
-            row = [d["member_number"], d["org_name"], d["position"], d["name"],
-                  d["status"], d["proxy_title"], d["proxy_name"]]
-            if is_committee:
-                row.insert(3, d.get("committee_role", ""))
-            writer.writerow(row)
+            writer.writerow([d.get(key) or "" for key, _ in columns])
 
 
 _XLSX_HEADERS = ["No.", "事前", "役職", "事業所名", "所属役職", "氏名", "代理"]
@@ -630,4 +673,5 @@ def export_xlsx(session: Session, meeting_id: int, filepath: str) -> None:
     ws.page_margins.bottom = 0.6
     ws.print_options.horizontalCentered = True
 
+    _add_attendance_data_sheet(wb, data, is_committee)
     wb.save(filepath)

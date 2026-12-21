@@ -16,6 +16,7 @@ from app.services.settings_service import (
 )
 from app.utils import to_katakana
 from app.ui.meeting_widgets import count_label
+from app.ui.meeting_widgets.export_errors import guard_export
 from app.ui.dialogs.attendance_mail_import_dialog import AttendanceMailImportDialog
 from app.utils.app_config import get_graph_config
 
@@ -434,6 +435,7 @@ class PreentryWidget(QWidget):
         finally:
             session.close()
 
+    @guard_export()
     def _export_csv(self):
         if not self._meeting_id:
             QMessageBox.warning(self, "エラー", "会議を選択してください。")
@@ -448,6 +450,7 @@ class PreentryWidget(QWidget):
             session.close()
         QMessageBox.information(self, "完了", f"CSVを保存しました。\n{path}")
 
+    @guard_export()
     def _export_xlsx(self):
         if not self._meeting_id:
             QMessageBox.warning(self, "エラー", "会議を選択してください。")

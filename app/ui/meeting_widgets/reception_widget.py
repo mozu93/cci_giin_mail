@@ -19,6 +19,7 @@ from app.services.settings_service import (
 )
 from app.utils import to_katakana
 from app.ui.meeting_widgets import count_label
+from app.ui.meeting_widgets.export_errors import guard_export
 from app.ui.theme import qcolor, style
 
 _STATUS_COLORS = {
@@ -401,6 +402,7 @@ class ReceptionWidget(QWidget):
             f"当日出席者数（出席 {summary['出席']} ＋ 代理 {summary['代理']}）"
             f"＋ 委任 {summary['委任']} － 監事の出席者数 {summary['監事出席']}")
 
+    @guard_export(pause_refresh=True)
     def _export_reception_xlsx(self):
         if not self._meeting_id:
             QMessageBox.warning(self, "エラー", "会議を選択してください。")
