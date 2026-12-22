@@ -38,16 +38,25 @@ def test_exports_include_separate_organization_and_proxy_details(
         proxy_title, proxy_name, status, actual_status = "営業部長", "代理 花子", "代理", "欠席"
     path = tmp_path / ("output.csv" if exporter == export_csv else "output.xlsx")
     exporter(db_session, meeting.id, str(path))
+    expected = ["会員番号", "ステータス", "会議所役職", "事業所名", "事業所名フリガナ",
+                "役職名", "氏名", "代理役職名", "代理氏名"]
+    if meeting_type == "委員会":
+        expected.insert(3, "委員会役職")
     if exporter == export_csv:
         with path.open(encoding="utf-8-sig", newline="") as stream:
             next(stream)  # 会議名の行
-            records = list(csv.DictReader(stream))
+            reader = csv.DictReader(stream)
+            records = list(reader)
+        assert reader.fieldnames == expected
         record = records[0]
         assert record["ステータス"] == status
     else:
         workbook = openpyxl.load_workbook(path)
         sheet = workbook["データ一覧"]
         headers = [cell.value for cell in sheet[1]]
+        assert headers == [
+            "事前出欠" if label == "ステータス" else label for label in expected
+        ] + ["当日受付"]
         records = [dict(zip(headers, values)) for values in sheet.iter_rows(min_row=2, values_only=True)]
         record = records[0]
         assert record["事前出欠"] == status

@@ -259,6 +259,32 @@ def format_minutes_attendee_text(data: list[dict]) -> str:
     return "、".join(names)
 
 
+def _reception_row_height(count: int, column_widths: list[float]) -> float:
+    """ページ数を増やさずに、当日受付の名簿の行を最も高くできる値（pt）を返す。"""
+    default, maximum = 13.5, 45.0  # 日本語版Excelの標準の行の高さ
+    # A4縦。左右0.75インチの余白で横幅を1ページに収めるときの印刷倍率。
+    table_width = sum(width * 6 for width in column_widths)  # 游ゴシックは1文字幅6pt
+    scale = min(1.0, int((595.3 - 108) / table_width * 100) / 100)
+    # 上余白1インチと下余白10mmを除いた高さ。端数で改ページしないよう1%残す。
+    page_height = (841.9 - 72 - 28.3) / scale * 0.99
+    title_height, summary_height = 45.0, 80.0
+
+    def page_count(height: float, capacity: float = page_height) -> int:
+        pages, used = 1, title_height + height  # 表題と見出し行
+        for block in [height] * count + [summary_height]:
+            if used + block > capacity:
+                pages, used = pages + 1, height  # 見出し行は各ページに印刷する
+            used += block
+        return pages
+
+    # ページ数の判定はExcelの実際の収容量（見積もりより少し多い）に合わせる。
+    target = page_count(default, page_height * 1.03)
+    height = maximum
+    while height > default and page_count(height) > target:
+        height -= 0.5
+    return height
+
+
 def export_reception_xlsx(session: Session, meeting_id: int, filepath: str) -> None:
     """当日受付の入力結果を、画面と同じ並び順でExcelへ出力する。"""
     import openpyxl
@@ -313,8 +339,8 @@ def export_reception_xlsx(session: Session, meeting_id: int, filepath: str) -> N
     ws.merge_cells(start_row=formula_row, start_column=1,
                    end_row=formula_row, end_column=summary_col_count)
 
-    headers = ["No.", "当日受付", "事業所名", "会議所役職", "氏名", "代理情報"]
-    widths = [6, 12, 34, 16, 16, 24]
+    headers = ["No.", "当日受付", "会議所役職", "事業所名", "氏名", "代理情報"]
+    widths = [6, 12, 16, 34, 16, 24]
     if is_committee:
         headers.insert(3, "委員会役職")
         widths.insert(3, 16)
@@ -328,8 +354,8 @@ def export_reception_xlsx(session: Session, meeting_id: int, filepath: str) -> N
         proxy = " ".join(
             value for value in (item.get("proxy_title", ""), item.get("proxy_name", ""))
             if value)
-        values = [row_no, item.get("actual_status") or "", item["org_name"],
-                 item["position"], item["name"], proxy]
+        values = [row_no, item.get("actual_status") or "", item["position"],
+                  item["org_name"], item["name"], proxy]
         if is_committee:
             values.insert(3, item.get("committee_role", ""))
         for col, value in enumerate(values, 1):
@@ -342,6 +368,12 @@ def export_reception_xlsx(session: Session, meeting_id: int, filepath: str) -> N
     # 名簿列に含まれない集計専用の列（議決権数など）にも幅を設定する
     for col in range(len(widths) + 1, summary_col_count + 1):
         ws.column_dimensions[get_column_letter(col)].width = 12
+    row_height = _reception_row_height(
+        len(data), widths + [12] * (summary_col_count - len(widths)))
+    for row in range(header_row, last_data_row + 1):
+        ws.row_dimensions[row].height = row_height
+    ws.page_margins.bottom = 10 / 25.4  # 10mm
+    ws.page_margins.footer = 0.2
     last_row = formula_row
     last_col = len(headers)
     last_col_letter = get_column_letter(last_col)
@@ -417,11 +449,11 @@ def get_member_ids_by_status(session: Session, meeting_id: int,
 
 def _attendance_export_columns(is_committee: bool) -> list[tuple[str, str]]:
     columns = [
-        ("member_number", "会員番号"), ("org_name", "事業所名"),
-        ("position", "会議所役職"), ("name", "氏名"),
-        ("status", "ステータス"), ("proxy_title", "代理役職名"),
-        ("proxy_name", "代理氏名"), ("org_kana", "事業所名フリガナ"),
-        ("title", "役職名"),
+        ("member_number", "会員番号"), ("status", "ステータス"),
+        ("position", "会議所役職"), ("org_name", "事業所名"),
+        ("org_kana", "事業所名フリガナ"), ("title", "役職名"),
+        ("name", "氏名"), ("proxy_title", "代理役職名"),
+        ("proxy_name", "代理氏名"),
     ]
     if is_committee:
         columns.insert(3, ("committee_role", "委員会役職"))
@@ -549,8 +581,8 @@ def export_xlsx(session: Session, meeting_id: int, filepath: str) -> None:
     headers = list(_XLSX_HEADERS)
     widths_px = list(_XLSX_COLUMN_WIDTHS_PX)
     if is_committee:
-        headers.insert(2, "委員会役職")
-        widths_px.insert(2, 90)
+        headers.insert(3, "委員会役職")
+        widths_px.insert(3, 90)
     center_columns = {headers.index(h) + 1 for h in ("No.", "事前", "氏名")}
 
     wb = openpyxl.Workbook()
@@ -627,10 +659,10 @@ def export_xlsx(session: Session, meeting_id: int, filepath: str) -> None:
 
     for i, d in enumerate(data, start=1):
         proxy_info = " ".join(p for p in [d["proxy_title"], d["proxy_name"]] if p)
-        values = [i, d["status"]]
+        values = [i, d["status"], d["position"]]
         if is_committee:
             values.append(d.get("committee_role", ""))
-        values += [d["position"], d["org_name"], d["title"], d["name"], proxy_info]
+        values += [d["org_name"], d["title"], d["name"], proxy_info]
         for col, val in enumerate(values, start=1):
             ws.cell(row=header_row + i, column=col, value=val)
 

@@ -14,6 +14,10 @@ from app.services.meeting_service import (
     is_event, set_event_attendance,
 )
 from app.services.reception_log_service import create_log
+from app.services.reception_import_service import (
+    load_reception_csv, plan_reception_import, apply_reception_import,
+    load_reception_undo, undo_reception_import,
+)
 from app.services.settings_service import (
     get_font_size, set_font_size, get_hidden_columns,
 )
@@ -137,6 +141,17 @@ class ReceptionWidget(QWidget):
         btn_font_up.clicked.connect(lambda: self._adjust_rec_font(1))
         search_row.addWidget(btn_font_down)
         search_row.addWidget(btn_font_up)
+        self._btn_import = QPushButton("受付結果をCSVから取り込む")
+        self._btn_import.setToolTip(
+            "事前入力の「CSV出力」と同じ形式のファイルを、当日受付に反映します")
+        self._btn_import.clicked.connect(self._import_reception_csv)
+        self._btn_import.setVisible(not self._readonly)
+        search_row.addWidget(self._btn_import)
+        self._btn_undo_import = QPushButton("直前の取り込みを取り消す")
+        self._btn_undo_import.clicked.connect(self._undo_reception_import)
+        self._btn_undo_import.setVisible(not self._readonly)
+        self._btn_undo_import.setEnabled(False)
+        search_row.addWidget(self._btn_undo_import)
         btn_excel = QPushButton("当日受付をExcel出力")
         btn_excel.clicked.connect(self._export_reception_xlsx)
         search_row.addWidget(btn_excel)
@@ -232,6 +247,7 @@ class ReceptionWidget(QWidget):
             self._rec_table.setRowCount(0)
             self._rec_table.setColumnHidden(_REC_COMMITTEE_ROLE_COL, True)
             self._is_event = False
+            self._btn_undo_import.setEnabled(False)
             self._apply_kind_layout()
             return
         session = get_session()
@@ -246,6 +262,8 @@ class ReceptionWidget(QWidget):
                     d["actual_status"] = "委任"
             summary = get_reception_summary(session, self._meeting_id)
             is_committee = is_committee_meeting(session, self._meeting_id)
+            self._btn_undo_import.setEnabled(
+                load_reception_undo(session, self._meeting_id) is not None)
         finally:
             session.close()
         self._rec_table.setColumnHidden(_REC_COMMITTEE_ROLE_COL, not is_committee)
@@ -383,6 +401,8 @@ class ReceptionWidget(QWidget):
         for lbl in self._event_only_hidden:
             lbl.setVisible(not ev)
         self._lbl_voting.setVisible(not ev)
+        self._btn_import.setVisible(not ev and not self._readonly)
+        self._btn_undo_import.setVisible(not ev and not self._readonly)
         self._minutes_label.setVisible(not ev)
         self._minutes_text.setVisible(not ev)
         self._btn_copy_minutes.setVisible(not ev)
@@ -401,6 +421,139 @@ class ReceptionWidget(QWidget):
             f"議決権数: {summary['議決権数']} ＝ "
             f"当日出席者数（出席 {summary['出席']} ＋ 代理 {summary['代理']}）"
             f"＋ 委任 {summary['委任']} － 監事の出席者数 {summary['監事出席']}")
+
+    def _import_reception_csv(self):
+        if self._readonly or self._is_event:
+            return
+        if not self._meeting_id:
+            QMessageBox.warning(self, "エラー", "会議を選択してください。")
+            return
+        resume_refresh = self._timer.isActive()
+        self._timer.stop()
+        try:
+            self._run_reception_import(self._meeting_id)
+        except Exception as error:
+            QMessageBox.warning(
+                self, "取り込みエラー",
+                f"受付結果を取り込めませんでした。\n\n詳細：{error}")
+        finally:
+            if resume_refresh:
+                self._timer.start()
+
+    def _undo_reception_import(self):
+        if self._readonly or self._is_event or not self._meeting_id:
+            return
+        meeting_id = self._meeting_id
+        resume_refresh = self._timer.isActive()
+        self._timer.stop()
+        try:
+            session = get_session()
+            try:
+                undo = load_reception_undo(session, meeting_id)
+            finally:
+                session.close()
+            if undo is None:
+                QMessageBox.information(
+                    self, "取り込みの取り消し", "取り消せる取り込みがありません。")
+                return
+            answer = QMessageBox.question(
+                self, "取り込みの取り消し",
+                f"{undo['imported_at']}の取り込み（{len(undo['changes'])}名）を"
+                "取り消して、取り込み前の当日受付と代理情報に戻しますか？\n\n"
+                "取り込みの後に変更された会員は、そのまま残します。",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            session = get_session()
+            try:
+                restored, kept = undo_reception_import(
+                    session, meeting_id, self._staff_name)
+            finally:
+                session.close()
+            self._load_reception()
+            self._export_html_silent()
+            message = f"{restored}名を取り込み前に戻しました。"
+            if kept:
+                message += f"\n{kept}名は取り込みの後に変更されていたため、そのままです。"
+            QMessageBox.information(self, "完了", message)
+        except Exception as error:
+            QMessageBox.warning(
+                self, "取り消しエラー",
+                f"取り込みを取り消せませんでした。\n\n詳細：{error}")
+        finally:
+            if resume_refresh:
+                self._timer.start()
+
+    def _run_reception_import(self, meeting_id: int):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "受付結果のCSVを選択", "", "CSV ファイル (*.csv)")
+        if not path:
+            return
+        source = load_reception_csv(path)
+        session = get_session()
+        try:
+            from app.database.models import Meeting
+            meeting_name = session.get(Meeting, meeting_id).name
+            plan = plan_reception_import(session, meeting_id, source)
+        finally:
+            session.close()
+        if not self._confirm_reception_import(meeting_name, source, plan):
+            return
+        session = get_session()
+        try:
+            count = apply_reception_import(
+                session, meeting_id, plan.changes, self._staff_name)
+        finally:
+            session.close()
+        self._load_reception()
+        self._export_html_silent()
+        QMessageBox.information(self, "完了", f"{count}名の当日受付を反映しました。")
+
+    def _confirm_reception_import(self, meeting_name, source, plan) -> bool:
+        """取り込み内容を表示し、反映する場合にTrueを返す。"""
+        counts = {s: sum(c.new_status == s for c in plan.changes)
+                  for s in ("出席", "代理", "委任", "欠席")}
+        lines = [f"取り込み先の会議：{meeting_name}"]
+        if source.meeting_name and source.meeting_name != meeting_name:
+            lines.append(
+                f"※CSVの会議名「{source.meeting_name}」と異なります。"
+                "会議の選択を確認してください。")
+        lines += [
+            "",
+            f"反映する会員：{len(plan.changes)}名（"
+            + "・".join(f"{k} {v}" for k, v in counts.items()) + "）",
+            f"入力済みの当日受付を上書き：{len(plan.overwrites)}名",
+            f"変更なし：{plan.unchanged}名",
+            f"未回答のため反映しない：{plan.skipped}名",
+            f"会議の対象に見つからない：{len(plan.not_found)}件",
+            f"確認が必要で反映しない：{len(plan.problems)}件",
+        ]
+        details = []
+        if plan.overwrites:
+            details.append("【上書きする会員】\n" + "\n".join(
+                f"{c.number} {c.name}：{c.old_status} → {c.new_status}"
+                for c in plan.overwrites))
+        if plan.not_found:
+            details.append("【見つからない会員】\n" + "\n".join(plan.not_found))
+        if plan.problems:
+            details.append("【反映しない行】\n" + "\n".join(plan.problems))
+
+        box = QMessageBox(self)
+        box.setWindowTitle("受付結果の取り込み")
+        box.setDetailedText("\n\n".join(details))
+        if not plan.changes:
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setText("\n".join(lines + ["", "反映する変更はありません。"]))
+            box.setStandardButtons(QMessageBox.StandardButton.Ok)
+            box.exec()
+            return False
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText("\n".join(lines + ["", "当日受付に反映しますか？"]))
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        return box.exec() == QMessageBox.StandardButton.Yes
 
     @guard_export(pause_refresh=True)
     def _export_reception_xlsx(self):

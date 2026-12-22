@@ -121,11 +121,11 @@ def _meeting_html(meeting, attendance: list[dict],
                 p for p in [_esc(d["proxy_title"]), _esc(d["proxy_name"])] if p)
         rows_html.append(
             f'<tr class="{row_cls}">'
-            f'<td>{_esc(d["org_name"])}</td>'
-            f'<td class="col-h">{_esc(d["position"])}</td>'
-            f'<td>{_esc(d["name"])}</td>'
             f'<td><span class="chip s-{_esc(d["status"])}">{_esc(d["status"])}</span></td>'
             f'<td><span class="chip s-{_esc(actual)}">{_esc(actual) or "未受付"}</span></td>'
+            f'<td class="col-h">{_esc(d["position"])}</td>'
+            f'<td>{_esc(d["org_name"])}</td>'
+            f'<td>{_esc(d["name"])}</td>'
             f'<td class="proxy-info">{proxy_info}</td>'
             f'</tr>'
         )
@@ -133,11 +133,11 @@ def _meeting_html(meeting, attendance: list[dict],
     table_html = (
         '<table>'
         '<thead><tr>'
-        '<th>事業所名</th>'
-        '<th class="col-h">会議所役職</th>'
-        '<th>氏名</th>'
         '<th>事前</th>'
         '<th>当日受付</th>'
+        '<th class="col-h">会議所役職</th>'
+        '<th>事業所名</th>'
+        '<th>氏名</th>'
         '<th>代理情報</th>'
         '</tr></thead>'
         f'<tbody>{"".join(rows_html)}</tbody>'
