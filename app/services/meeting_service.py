@@ -374,10 +374,14 @@ def is_meeting_past(meeting: Meeting) -> bool:
 
 
 def get_member_ids_by_status(session: Session, meeting_id: int,
-                             statuses: list[str]) -> set[int]:
+                             statuses: list[str], *,
+                             source: str = "pre_entry") -> set[int]:
     """指定した会議・ステータスに該当する会員IDのセットを返す。
-    「未回答」は事前登録（status）、それ以外（出席・代理・委任・欠席）は
-    当日受付結果（actual_status）で判定する（会議日の前後は問わない）。"""
+    sourceで事前入力（pre_entry）と当日受付（actual）を切り替える。
+    当日受付の「未回答」は未受付を表す。イベントは共通の出席チェックを使う。
+    """
+    if source not in ("pre_entry", "actual"):
+        raise ValueError("不明な出欠の参照元です。")
     meeting = session.get(Meeting, meeting_id)
     if not meeting:
         return set()
@@ -403,18 +407,11 @@ def get_member_ids_by_status(session: Session, meeting_id: int,
                 result_ids.add(m.id)
         return result_ids
     result_ids = set()
-    other_statuses = [s for s in statuses if s != "未回答"]
     for m in members:
         r = records.get(m.id)
-        if "未回答" in statuses:
-            pre_status = r.status if r else "未回答"
-            if pre_status == "未回答":
-                result_ids.add(m.id)
-                continue
-        if other_statuses:
-            actual_status = r.actual_status if r and r.actual_status else ""
-            if actual_status in other_statuses:
-                result_ids.add(m.id)
+        status = (r.actual_status if source == "actual" else r.status) if r else None
+        if (status or "未回答") in statuses:
+            result_ids.add(m.id)
     return result_ids
 
 

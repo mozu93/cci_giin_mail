@@ -38,13 +38,12 @@ def test_status_filter_attendance_statuses_use_actual_status(db_session):
     upsert_attendance(db_session, meeting.id, m1.id, "出席")
     update_actual_status(db_session, meeting.id, m2.id, "出席")
 
-    result = get_member_ids_by_status(db_session, meeting.id, ["出席"])
+    result = get_member_ids_by_status(db_session, meeting.id, ["出席"], source="actual")
     assert result == {m2.id}
 
 
 def test_status_filter_source_ignores_meeting_past_or_future(db_session):
-    """未回答→事前登録、それ以外→当日受付という参照ルールは
-    会議日が過去でも同じであること。"""
+    """参照元は会議日が過去でも選択できる。"""
     m1 = _add_member(db_session, "A-001")  # 事前は出席だが当日受付は未処理
     m2 = _add_member(db_session, "A-002")  # 当日受付で欠席と記録
     meeting = create_meeting(db_session, "定例会", date.today() - timedelta(days=1))
@@ -53,17 +52,35 @@ def test_status_filter_source_ignores_meeting_past_or_future(db_session):
     update_actual_status(db_session, meeting.id, m2.id, "欠席")
 
     assert get_member_ids_by_status(db_session, meeting.id, ["未回答"]) == {m2.id}
-    assert get_member_ids_by_status(db_session, meeting.id, ["欠席"]) == {m2.id}
-    assert get_member_ids_by_status(db_session, meeting.id, ["出席"]) == set()
+    assert get_member_ids_by_status(db_session, meeting.id, ["欠席"], source="actual") == {m2.id}
+    assert get_member_ids_by_status(db_session, meeting.id, ["出席"], source="actual") == set()
+    assert get_member_ids_by_status(db_session, meeting.id, ["出席"]) == {m1.id}
 
 
 def test_status_filter_combines_unanswered_and_actual_statuses(db_session):
-    """複数ステータスを同時に選択した場合、それぞれ対応するデータ源で判定される。"""
+    """未受付と欠席を同時に選択できる。"""
     m1 = _add_member(db_session, "A-001")  # 未回答のまま
     m2 = _add_member(db_session, "A-002")  # 当日受付で欠席と記録
     meeting = create_meeting(db_session, "定例会", date.today() + timedelta(days=7))
 
     update_actual_status(db_session, meeting.id, m2.id, "欠席")
 
-    result = get_member_ids_by_status(db_session, meeting.id, ["未回答", "欠席"])
+    result = get_member_ids_by_status(db_session, meeting.id, ["未回答", "欠席"], source="actual")
     assert result == {m1.id, m2.id}
+
+
+def test_filter_switches_all_statuses_without_mixing_sources(db_session):
+    members = [_add_member(db_session, f"A-{i:03}") for i in range(5)]
+    meeting = create_meeting(db_session, "定例会", date.today())
+    statuses = ["出席", "代理", "委任", "欠席"]
+    for i, status in enumerate(statuses):
+        upsert_attendance(db_session, meeting.id, members[i].id, status)
+        update_actual_status(db_session, meeting.id, members[i].id, statuses[(i + 1) % 4])
+    for i, status in enumerate(statuses):
+        assert get_member_ids_by_status(db_session, meeting.id, [status]) == {members[i].id}
+        assert get_member_ids_by_status(db_session, meeting.id, [status], source="actual") == {
+            members[(i - 1) % 4].id}
+    update_actual_status(db_session, meeting.id, members[0].id, "")
+    assert get_member_ids_by_status(db_session, meeting.id, ["未回答"]) == {members[4].id}
+    assert get_member_ids_by_status(db_session, meeting.id, ["未回答"], source="actual") == {
+        members[0].id, members[4].id}

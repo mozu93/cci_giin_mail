@@ -410,6 +410,15 @@ class SendTab(QWidget):
         self._meeting_combo.currentIndexChanged.connect(self._on_attend_filter)
         mrow.addWidget(self._meeting_combo, 1)
         ap.addLayout(mrow)
+        source_row = QHBoxLayout()
+        source_row.addWidget(QLabel("参照元:"))
+        self._attend_source_combo = _NoWheelComboBox()
+        self._attend_source_combo.addItem("事前入力", "pre_entry")
+        self._attend_source_combo.addItem("当日受付", "actual")
+        self._attend_source_combo.currentIndexChanged.connect(self._on_attend_filter)
+        source_row.addWidget(self._attend_source_combo)
+        source_row.addStretch()
+        ap.addLayout(source_row)
         self._attend_source_label = QLabel("")
         style(self._attend_source_label, "color: ${text_muted}; font-size: 11px;")
         ap.addWidget(self._attend_source_label)
@@ -999,7 +1008,9 @@ class SendTab(QWidget):
         from app.services.meeting_service import get_member_ids_by_status
 
         meeting_id = self._meeting_combo.currentData()
+        source = self._attend_source_combo.currentData()
         if not meeting_id:
+            self._attend_source_combo.setEnabled(True)
             self._attend_source_label.setText("")
             self._recipient.clear_checks()
             self._recipient.restrict_to_member_ids(None)
@@ -1011,6 +1022,7 @@ class SendTab(QWidget):
             event_mode = is_event(session, meeting_id)
         finally:
             session.close()
+        self._attend_source_combo.setEnabled(not event_mode)
         for s, cb in self._status_checks.items():
             if s in ("欠席", "委任", "代理"):
                 cb.setVisible(not event_mode)
@@ -1019,13 +1031,17 @@ class SendTab(QWidget):
                     cb.setChecked(False)
                     cb.blockSignals(False)
             elif s == "未回答":
-                cb.setText("未出席" if event_mode else "未回答")
+                cb.setText("未出席" if event_mode else (
+                    "未受付" if source == "actual" else "未回答"))
         if event_mode:
             self._attend_source_label.setText(
                 "※ イベントは出席チェックの有無で判定します（チェック無し＝未出席）")
+        elif source == "actual":
+            self._attend_source_label.setText(
+                "※ 当日受付の結果を使用します（未受付＝当日受付が未入力）")
         else:
             self._attend_source_label.setText(
-                "※ 未回答は「事前登録」、出席・代理・委任・欠席は「当日受付」の結果を使用します")
+                "※ 事前入力の回答内容を使用します")
 
         session = get_session()
         try:
@@ -1034,7 +1050,8 @@ class SendTab(QWidget):
                 self._recipient.clear_checks()
                 self._recipient.restrict_to_member_ids(None)
                 return
-            member_ids = get_member_ids_by_status(session, meeting_id, statuses)
+            member_ids = get_member_ids_by_status(
+                session, meeting_id, statuses, source=source)
         finally:
             session.close()
         self._recipient.set_checks_by_member_ids(member_ids)
