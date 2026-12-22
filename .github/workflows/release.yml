@@ -50,10 +50,10 @@ jobs:
           Write-Host "配布先リポジトリへの認証を確認した: $($repo.full_name)"
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -97,7 +97,7 @@ jobs:
 
       # 公開配布リポジトリ。v1.2.3以降のアプリはここを更新確認先にする。
       - name: Create public distribution release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           repository: mozu93/cci_giin_mail-releases
           tag_name: ${{ github.ref_name }}
@@ -115,7 +115,7 @@ jobs:
       # 全端末が v1.2.3 以降になるまでは旧配布先にも同じインストーラーを出す。
       # 移行完了後にこのステップと permissions の contents: write を削除する。
       - name: Create legacy release (migration only)
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "議員メール配信アプリ v${{ steps.ver.outputs.VERSION }}"
           body_path: RELEASE_NOTES.md
